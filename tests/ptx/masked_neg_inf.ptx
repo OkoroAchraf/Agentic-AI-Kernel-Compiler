@@ -1,0 +1,31 @@
+.version 8.8
+.target sm_75
+.address_size 64
+.visible .entry k(
+	.param .u64 .ptr .global .align 1 k_param_0,
+	.param .u64 .ptr .global .align 1 k_param_1,
+	.param .u32 k_param_2
+)
+.reqntid 1
+{
+	.reg .pred %p<2>;
+	.reg .b32 %r<20>;
+	.reg .b64 %rd<4>;
+	ld.param.b64 %rd1, [k_param_0];
+	ld.param.b64 %rd2, [k_param_1];
+	ld.global.b32 %r1, [%rd1];
+	setp.ne.s32 %p1, 0, 0;
+	mov.b32 %r2, -8388608;
+	@%p1 ld.global.b32 { %r2 }, [ %rd1 + 4 ];
+	max.f32 %r3, %r1, %r2;
+	sub.f32 %r4, %r1, %r3;
+	sub.f32 %r5, %r2, %r3;
+	mul.f32 %r6, %r4, 0f3FB8AA3B;
+	mul.f32 %r7, %r5, 0f3FB8AA3B;
+	ex2.approx.f32 %r8, %r6;
+	ex2.approx.f32 %r9, %r7;
+	add.f32 %r10, %r8, %r9;
+	div.full.f32 %r11, %r8, %r10;
+	st.global.b32 [ %rd2 + 0 ], %r11;
+	ret;
+}

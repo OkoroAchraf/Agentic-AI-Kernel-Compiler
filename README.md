@@ -1,0 +1,92 @@
+# Agentic AI Kernel Compiler
+
+CS 521 final project (Topic 5). An LLM agent writes Triton softmax kernels and
+revises them using compiler feedback. Correctness goes through two gates:
+tests against PyTorch, and **Volta**, a formal equivalence checker that proves a
+kernel's PTX computes softmax for every input (over the reals, at a given width).
+
+## Running it (Google Colab, T4 GPU)
+
+1. Open `colab.ipynb` in Colab, set **Runtime → T4 GPU**.
+2. Add the secret `ILLINOIS_CHAT_KEY` (Colab Secrets). If the key belongs to your
+   own Illinois Chat bot, set `os.environ['ILLINOIS_CHAT_COURSE'] = '<bot name>'`.
+3. Zip `agentic_compiler kernels tests scripts patches` as `project.zip`, upload it
+   to `/content`, and run the cells in order:
+
+| Cell | Does | Time |
+|---|---|---|
+| 1 | Unzip, check GPU | seconds |
+| 2 | Build Volta with our patch | ~3 min |
+| 3 | Tests + the gates on the sample kernels (no LLM) | ~2 min |
+| 4 | One agent run | ~15 min |
+| 5 | Full experiment (4 modes × 3 repeats) | 2–4 h |
+
+Then: `python -m agentic_compiler.analyze runs/exp2` prints the results tables.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `agentic_compiler/agent.py` | Agent loop, prompts, the 4 modes, CLI (`eval`, `agent`, `experiment`, `rescore`) |
+| `agentic_compiler/gates.py` | Static check, runs the worker, feedback per mode |
+| `agentic_compiler/worker.py` | Subprocess: load, capture launch + PTX, tests, benchmark |
+| `agentic_compiler/volta.py`, `ptx.py` | Volta gate: PTX adaptation, softmax reference PTX, verdicts |
+| `agentic_compiler/llm.py` | Illinois Chat client (`gpt-oss:120b`) |
+| `agentic_compiler/analyze.py` | Results tables |
+| `patches/volta-triton.patch` | Our changes to Volta (pinned commit `c091559`) |
+| `kernels/` | Baseline and seeded-bug kernels |
+| `FinalProj.ipynb` | William's original agent prototype |
+
+Modes: `oneshot` (one try), `iterative` (pass/fail + runtime only), `compiler`
+(structured compiler/test/resource feedback, Volta hidden), `full` (compiler
+feedback + Volta; only proved kernels accepted). Volta runs on every
+test-passing kernel in every mode so all modes can be scored by it.
+
+## Making Volta work on Triton PTX
+
+| Problem | Fix | Where |
+|---|---|---|
+| `tl.exp` lowers to `ex2.approx`, unsupported | Rewritten to Volta's `__symexpf` hook (same on both sides) | `ptx.py` |
+| `{ %r1 }` loads, `st.shared::cta` | Rewritten to accepted forms | `ptx.py` |
+| Hidden Triton params, folded `1` args | Matched from the captured launch | `ptx.py`, `worker.py` |
+| `-inf` padding stored as raw bits `0xFF800000` | Integer constants read by float ops are reinterpreted as float bits | patch |
+| `exp(-inf)` not simplified | `exp(-inf)=0`, `±inf ± finite = ±inf` | patch |
+| All lanes store the same reduction result (flagged as race) | Write-write allowed only if values are provably equal | patch |
+
+The patched Volta passes its own test suite (262 tests) and the paper's
+benchmarks, including all 12 racy kernels.
+
+## Results so far (T4, `gpt-oss:120b`, 6 attempts, 3 runs per mode)
+
+| Mode | Success | Best µs (median / best) | Best kernel Volta-proved |
+|---|---|---|---|
+| oneshot | 2/3 | 109.6 / 106.1 | 2/2 |
+| iterative | 3/3 | 80.9 / 80.8 | 3/3 |
+| compiler | 3/3 | 89.0 / 73.8 | 2/3 |
+| full | 3/3 | 91.8 / 88.8 | 3/3 |
+
+Hand-written baseline: 66 µs. Volta on the 39 test-passing agent kernels:
+34 proved, 5 rejected, 0 undecided.
+
+- **Seeded bugs:** `bug_epsilon` and `bug_clamp` pass the tests; Volta rejects both.
+- **Agent kernels:** the 5 rejections are data races on a read-back of the output.
+  The one inspected (`compiler_1/cand_03`) is a false alarm: the racing read
+  comes from a duplicate lane whose store is predicated off. Volta's race check
+  is stricter than needed here; it cost compiler mode its fastest kernel.
+- **Limits:** proofs cover widths 16 and 37 only, floats modeled as reals,
+  3 runs per mode.
+
+## Done / left
+
+Done
+- [x] Agent generate–revise loop (William's prototype, extended)
+- [x] Compile, PTX extraction, resource feedback
+- [x] Tests vs PyTorch, benchmarking, best-kernel tracking
+- [x] Volta gate working on Triton PTX (patch + adapters)
+- [x] 4-mode experiment run and analyzed
+
+Left
+- [ ] Inspect the other 4 rejected kernels (expected: same false alarm)
+- [ ] Shape experiments: benchmark each mode's best kernel across sizes
+- [ ] Optional: more runs per mode, larger attempt budget
+- [ ] Final report
