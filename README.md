@@ -1,6 +1,6 @@
 # Agentic AI Kernel Compiler
 
-CS 521 final project (Topic 5). An LLM agent writes Triton softmax kernels and
+An LLM agent writes Triton softmax kernels and
 revises them using compiler feedback. Correctness goes through two gates:
 tests against PyTorch, and **Volta**, a formal equivalence checker that proves a
 kernel's PTX computes softmax for every input (over the reals, at a given width).
