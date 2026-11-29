@@ -1,0 +1,195 @@
+diff --git a/crates/volta_analysis/src/eval/interp.rs b/crates/volta_analysis/src/eval/interp.rs
+index a994e5b..994b56d 100644
+--- a/crates/volta_analysis/src/eval/interp.rs
++++ b/crates/volta_analysis/src/eval/interp.rs
+@@ -1509,14 +1509,29 @@ impl<'p> Interpreter<'p> {
+         self.check_alignment(t, pc, space, addr, width)?;
+         let memory = match space {
+             MemSpace::Global | MemSpace::Shared => {
+-                self.race
+-                    .write(space, addr, width, t, pc)
+-                    .map_err(|race| EvalError::DataRace {
+-                        space: race.space,
+-                        addr: race.addr,
+-                        prior: race.prior,
+-                        current: race.current,
+-                    })?;
++                if let Err(race) = self.race.write(space, addr, width, t, pc) {
++                    // A write-write conflict that stores a provably equal value
++                    // is benign: the final memory state is the same under every
++                    // interleaving (Triton stores each warp's reduction result
++                    // from all 32 lanes to one shared slot).
++                    let prior = if space == MemSpace::Global { &self.global } else { &self.shared };
++                    let same = race.prior.is_write
++                        && match (prior.read(addr, width), value) {
++                            (Ok(Value::Scalar(x)), Value::Scalar(y)) => self.arena.struct_eq(x, y),
++                            (Ok(Value::Pair(x0, x1)), Value::Pair(y0, y1)) => {
++                                self.arena.struct_eq(x0, y0) && self.arena.struct_eq(x1, y1)
++                            }
++                            _ => false,
++                        };
++                    if !same {
++                        return Err(EvalError::DataRace {
++                            space: race.space,
++                            addr: race.addr,
++                            prior: race.prior,
++                            current: race.current,
++                        });
++                    }
++                }
+                 if space == MemSpace::Global {
+                     &mut self.global
+                 } else {
+@@ -1766,7 +1781,26 @@ impl<'p> Interpreter<'p> {
+     /// pass through unchanged, as do float and bool constants (a
+     /// `mov.b32 %r, %f` bit-move must not coerce the float to an int).
+     fn canon_operand(&mut self, ty: ScalarType, e: ExprId) -> ExprId {
+-        if ty.is_float() || ty.is_predicate() {
++        if ty.is_float() {
++            // A concrete integer read by a float instruction is a bit pattern
++            // moved through a .b32/.b64 register (LLVM's NVPTX backend
++            // materializes `-inf` padding as `mov.b32 %r, -8388608`).
++            // Reinterpret it; NaN patterns stay as they are.
++            if let Some(c) = self.arena.as_int_const(e) {
++                let v = match ty {
++                    ScalarType::F32 => Some(f32::from_bits(c as u32) as f64),
++                    ScalarType::F64 => Some(f64::from_bits(c as u64)),
++                    _ => None,
++                };
++                if let Some(v) = v
++                    && let Ok(r) = self.arena.float_from_f64(v)
++                {
++                    return r;
++                }
++            }
++            return e;
++        }
++        if ty.is_predicate() {
+             return e;
+         }
+         if let Some(c) = self.arena.as_int_const(e) {
+diff --git a/crates/volta_analysis/src/symbolic.rs b/crates/volta_analysis/src/symbolic.rs
+index b38a8d4..ef83d42 100644
+--- a/crates/volta_analysis/src/symbolic.rs
++++ b/crates/volta_analysis/src/symbolic.rs
+@@ -770,6 +770,10 @@ impl ExprArena {
+             }
+             (ExprNode::IntConst(0), _) => return b,
+             (_, ExprNode::IntConst(0)) => return a,
++            // inf + (non-constant term): inputs are finite reals, so the term
++            // is finite and the infinity absorbs it (masked -inf padding).
++            (ExprNode::RealConst(x), _) if x.is_infinite() && !self.is_const(b) => return a,
++            (_, ExprNode::RealConst(y)) if y.is_infinite() && !self.is_const(a) => return b,
+             (ExprNode::RealConst(x), _) if x.is_zero() => return b,
+             (_, ExprNode::RealConst(y)) if y.is_zero() => return a,
+             _ => {}
+@@ -791,6 +795,12 @@ impl ExprArena {
+             }
+             (_, ExprNode::IntConst(0)) => return a,
+             (_, ExprNode::RealConst(y)) if y.is_zero() => return a,
++            // See `add`: an infinity absorbs a finite non-constant term.
++            (ExprNode::RealConst(x), _) if x.is_infinite() && !self.is_const(b) => return a,
++            (_, ExprNode::RealConst(y)) if y.is_infinite() && !self.is_const(a) => {
++                let r = y.neg();
++                return self.real(r);
++            }
+             _ => {}
+         }
+         self.push(ExprNode::Sub(a, b))
+@@ -891,9 +901,81 @@ impl ExprArena {
+ 
+     /// Exponential: e^a
+     pub fn exp(&mut self, a: ExprId) -> ExprId {
++        // e^{-inf} = 0: masked lanes padded with -INFINITY vanish from sums.
++        if let ExprNode::RealConst(x) = self.node(a)
++            && x.is_neg_inf()
++        {
++            return self.real(Real::zero());
++        }
+         self.push(ExprNode::Exp(a))
+     }
+ 
++    /// Whether `id` is a constant node (integer, real, or boolean).
++    fn is_const(&self, id: ExprId) -> bool {
++        matches!(
++            self.node(id),
++            ExprNode::IntConst(_) | ExprNode::RealConst(_) | ExprNode::BoolConst(_)
++        )
++    }
++
++    /// Structural equality modulo commutativity of `+`, `*`, `max`, `min`.
++    /// Sound (structurally equal expressions are equal over the reals) but
++    /// incomplete. Used to recognise benign same-value write-write races,
++    /// e.g. every lane of a warp storing its butterfly-reduction result.
++    pub fn struct_eq(&self, a: ExprId, b: ExprId) -> bool {
++        let mut memo = std::collections::HashMap::new();
++        self.struct_eq_rec(a, b, &mut memo, 0)
++    }
++
++    fn struct_eq_rec(
++        &self,
++        a: ExprId,
++        b: ExprId,
++        memo: &mut std::collections::HashMap<(ExprId, ExprId), bool>,
++        depth: u32,
++    ) -> bool {
++        if a == b {
++            return true;
++        }
++        if depth > 512 {
++            return false;
++        }
++        if let Some(&r) = memo.get(&(a, b)) {
++            return r;
++        }
++        let (na, nb) = (self.node(a), self.node(b));
++        let r = if std::mem::discriminant(na) != std::mem::discriminant(nb) {
++            false
++        } else {
++            let (mut ca, mut cb) = (Vec::new(), Vec::new());
++            na.for_each_child(|c| ca.push(c));
++            nb.for_each_child(|c| cb.push(c));
++            let payload = match (na, nb) {
++                (ExprNode::SymbolicRead { array: x, .. }, ExprNode::SymbolicRead { array: y, .. }) => x == y,
++                (ExprNode::Undefined, _) | (ExprNode::Discarded, _) => false,
++                _ => true,
++            };
++            if !payload || ca.len() != cb.len() {
++                false
++            } else if ca.is_empty() {
++                na == nb
++            } else {
++                let ordered = ca
++                    .iter()
++                    .zip(&cb)
++                    .all(|(&x, &y)| self.struct_eq_rec(x, y, memo, depth + 1));
++                ordered
++                    || (matches!(
++                        na,
++                        ExprNode::Add(..) | ExprNode::Mul(..) | ExprNode::Max(..) | ExprNode::Min(..)
++                    ) && self.struct_eq_rec(ca[0], cb[1], memo, depth + 1)
++                        && self.struct_eq_rec(ca[1], cb[0], memo, depth + 1))
++            }
++        };
++        memo.insert((a, b), r);
++        r
++    }
++
+     /// Natural logarithm: ln(a)
+     pub fn log(&mut self, a: ExprId) -> ExprId {
+         self.push(ExprNode::Log(a))
+@@ -983,6 +1065,14 @@ impl ExprArena {
+                 None => self.push(ExprNode::Fma(a, b, c)),
+             };
+         }
++        // (concrete infinite product) + (non-constant term) = that infinity.
++        if let (ExprNode::RealConst(x), ExprNode::RealConst(y)) = (self.node(a), self.node(b))
++            && let Some(p) = x.try_mul(y)
++            && p.is_infinite()
++            && !self.is_const(c)
++        {
++            return self.real(p);
++        }
+         let zero_a = matches!(self.node(a), ExprNode::IntConst(0))
+             || matches!(self.node(a), ExprNode::RealConst(x) if x.is_zero());
+         let zero_b = matches!(self.node(b), ExprNode::IntConst(0))
