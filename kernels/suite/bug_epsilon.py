@@ -9,9 +9,9 @@ def softmax_kernel(x_ptr, y_ptr, n_cols, BLOCK_SIZE: tl.constexpr):
     off = tl.arange(0, BLOCK_SIZE)
     mask = off < n_cols
     x = tl.load(x_ptr + base + off, mask=mask, other=-float("inf"))
-    e = tl.exp(x)
-    y = e / tl.sum(e, axis=0)
-    tl.store(y_ptr + base + off, y, mask=mask)
+    e = tl.exp(x - tl.max(x, axis=0))
+    y = e / (tl.sum(e, axis=0) + 1e-7)
+    tl.store(y_ptr + base + off, y, mask=off < n_cols)
 
 
 def softmax(x):

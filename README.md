@@ -18,8 +18,9 @@ kernel's PTX computes softmax for every input (over the reals, at a given width)
 | 1 | Unzip, check GPU | seconds |
 | 2 | Build Volta with our patch | ~3 min |
 | 3 | Tests + the gates on the sample kernels (no LLM) | ~2 min |
-| 4 | One agent run | ~15 min |
-| 5 | Full experiment (4 modes × 3 repeats) | 2–4 h |
+| 4 | Seeded-kernel suite: tests vs Volta (no LLM) | ~10 min |
+| 5 | One agent run | ~15 min |
+| 6 | Full experiment (4 modes × 3 repeats) | 2–4 h |
 
 Then: `python -m agentic_compiler.analyze runs/exp2` prints the results tables.
 
@@ -34,7 +35,8 @@ Then: `python -m agentic_compiler.analyze runs/exp2` prints the results tables.
 | `agentic_compiler/llm.py` | Illinois Chat client (`gpt-oss:120b`) |
 | `agentic_compiler/analyze.py` | Results tables |
 | `patches/volta-triton.patch` | Our changes to Volta (pinned commit `c091559`) |
-| `kernels/` | Baseline and seeded-bug kernels |
+| `kernels/baseline.py`, `kernels/suite/` | Baseline, 4 correct variants and 10 seeded bugs |
+| `agentic_compiler/suite.py` | Runs the suite: which bugs tests catch, which only Volta catches |
 | `FinalProj.ipynb` | William's original agent prototype |
 
 Modes: `oneshot` (one try), `iterative` (pass/fail + runtime only), `compiler`
@@ -86,6 +88,7 @@ Done
 - [x] 4-mode experiment run and analyzed
 
 Left
+- [ ] Run the seeded-kernel suite on Colab (`python -m agentic_compiler.suite`)
 - [ ] Inspect the other 4 rejected kernels (expected: same false alarm)
 - [ ] Shape experiments: benchmark each mode's best kernel across sizes
 - [ ] Optional: more runs per mode, larger attempt budget
