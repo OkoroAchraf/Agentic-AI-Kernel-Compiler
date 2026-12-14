@@ -5,6 +5,8 @@ from pathlib import Path
 from . import gates, llm
 
 MODES = ("oneshot", "iterative", "compiler", "full")
+# Seeded bugs that pass the tests and only Volta rejects (runs/suite.md).
+REPAIR_BUGS = ("bug_epsilon", "bug_clamp", "bug_log2e_rounded", "bug_temperature", "bug_finite_pad")
 SYSTEM = ("You write Triton GPU kernels. Reply with exactly one ```python code block "
           "containing the whole module: a @triton.jit kernel, and a plain Python function "
           "`softmax(x)` that launches it and returns the output tensor. No text outside the block.")
@@ -56,10 +58,23 @@ def add_alias(src: str) -> tuple[str, str | None]:
     return src + f"\n\ndef softmax(x):\n    return {cands[0]}(x)\n", cands[0]
 
 
-def run(mode: str, budget: int, out: Path, chat=llm.chat, evaluate=gates.evaluate) -> dict:
+REPAIR = ("\nAn existing implementation is below, with the feedback from our checks. "
+          "Return an improved version: correct first, then fast.")
+
+
+def run(mode: str, budget: int, out: Path, chat=llm.chat, evaluate=gates.evaluate,
+        start: str | None = None) -> dict:
+    """start: optional seed kernel source (repair experiment). The agent sees it and
+    its gate feedback for this mode as if it were its own previous attempt."""
     out.mkdir(parents=True, exist_ok=True)
-    base = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": TASK}]
+    base = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": TASK + (REPAIR if start else "")}]
     msgs, best, history = list(base), None, []
+    seed = None
+    if start is not None:
+        res0 = evaluate(start)
+        seed = {"tests_pass": res0["tests_pass"], "volta": res0["volta"], "latency_us": res0.get("latency_us")}
+        msgs = base + [{"role": "assistant", "content": f"```python\n{start}```"},
+                       {"role": "user", "content": gates.feedback(res0, mode)}]
     for i in range(1 if mode == "oneshot" else budget):
         t = time.time()
         reply = chat(msgs)
@@ -81,7 +96,7 @@ def run(mode: str, budget: int, out: Path, chat=llm.chat, evaluate=gates.evaluat
             note = f"\nBest accepted so far ({best['latency_us']:.1f} us):\n```python\n{best['src']}```"
         msgs = base + [{"role": "assistant", "content": f"```python\n{src}```"},
                        {"role": "user", "content": gates.feedback(res, mode) + note}]
-        summary = {"mode": mode, "history": history, "best": best,
+        summary = {"mode": mode, "seed": seed, "history": history, "best": best,
                    "first_accepted_iter": next((h["iter"] for h in history if h["accepted"]), None)}
         (out / "run.json").write_text(json.dumps(summary, indent=1))
     return summary
@@ -98,6 +113,12 @@ def main():
     a.add_argument("--out", default="runs/full")
     r = sub.add_parser("rescore", help="re-run Volta on test-passing kernels the run marked unsupported")
     r.add_argument("root")
+    p = sub.add_parser("repair", help="start from seeded buggy kernels; compare modes")
+    p.add_argument("--bugs", nargs="+", default=list(REPAIR_BUGS))
+    p.add_argument("--modes", nargs="+", choices=MODES, default=["compiler", "full"])
+    p.add_argument("--budget", type=int, default=4)
+    p.add_argument("--repeats", type=int, default=3)
+    p.add_argument("--out", default="runs/repair")
     x = sub.add_parser("experiment", help="every mode x repeats")
     x.add_argument("--budget", type=int, default=6)
     x.add_argument("--repeats", type=int, default=3)
@@ -122,6 +143,19 @@ def main():
                     print(f.parent.name, h["iter"], (r["volta"] or {}).get("verdict"), flush=True)
             if new:
                 (f.parent / "rescore.json").write_text(json.dumps(new, indent=1))
+    elif o.cmd == "repair":
+        from .suite import path
+        for k in range(o.repeats):          # repeat-major so partial runs stay balanced
+            for b in o.bugs:
+                for m in o.modes:
+                    d = Path(o.out, f"{b}__{m}_{k}")
+                    if (d / "done").exists():
+                        continue            # resumable after a disconnect
+                    print(f"=== {d.name}", flush=True)
+                    r = run(m, o.budget, d, start=path(b).read_text())
+                    r["bug"] = b
+                    (d / "run.json").write_text(json.dumps(r, indent=1))
+                    (d / "done").touch()
     elif o.cmd == "agent":
         run(o.mode, o.budget, Path(o.out))
     else:

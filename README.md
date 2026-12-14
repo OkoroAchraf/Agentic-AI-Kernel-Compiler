@@ -24,6 +24,13 @@ kernel's PTX computes softmax for every input (over the reals, at a given width)
 
 Then: `python -m agentic_compiler.analyze runs/exp2` prints the results tables.
 
+Repair experiment (research question 2): the agent starts from each seeded bug that
+passes the tests, in `compiler` mode (Volta hidden) and `full` mode (Volta shown).
+Resumable; rerun the same command after a disconnect.
+
+    python -m agentic_compiler.agent repair --out runs/repair
+    python -m agentic_compiler.analyze runs/repair
+
 ## Layout
 
 | Path | Contents |
@@ -88,7 +95,8 @@ Done
 - [x] 4-mode experiment run and analyzed
 
 Left
-- [ ] Run the seeded-kernel suite on Colab (`python -m agentic_compiler.suite`)
+- [x] Seeded-kernel suite: 10 bugs, tests catch 5, only Volta catches 5; 1 false alarm on 5 correct kernels
+- [ ] Repair experiment (`agent repair`), then `suite --volta-all`
 - [ ] Inspect the other 4 rejected kernels (expected: same false alarm)
 - [ ] Shape experiments: benchmark each mode's best kernel across sizes
 - [ ] Optional: more runs per mode, larger attempt budget

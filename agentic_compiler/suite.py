@@ -38,20 +38,23 @@ def outcome(correct: bool, tests: bool, volta: str | None) -> str:
         return {"proved": "proved (correct)", "rejected": "FALSE ALARM",
                 None: "tests wrongly fail"}.get(volta, f"undecided ({volta})") if tests else "tests wrongly fail"
     if not tests:
-        return "caught by tests"
+        return "caught by tests" + {"proved": " (Volta proves it: outside the reals model)",
+                                    "rejected": " (Volta also rejects)"}.get(volta, "")
     return {"rejected": "caught ONLY by Volta", "proved": "missed by both"}.get(volta, f"tests miss, Volta {volta}")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="runs/suite.json")
+    ap.add_argument("--volta-all", action="store_true",
+                    help="also run Volta on kernels that fail the tests")
     ap.add_argument("names", nargs="*", help="subset of the suite")
     o = ap.parse_args()
     rows = []
     for name in o.names or SUITE:
         correct, what = SUITE[name]
         t = time.time()
-        r = gates.evaluate(path(name).read_text())
+        r = gates.evaluate(path(name).read_text(), volta_always=o.volta_all)
         v = r["volta"] or {}
         rows.append({"name": name, "correct": correct, "what": what, "tests_pass": r["tests_pass"],
                      "stage": r["stage"], "failures": r.get("failures"), "error": r.get("error"),

@@ -50,7 +50,47 @@ def fmt(x, nd=1):
     return "-" if x is None else f"{x:.{nd}f}"
 
 
+def repair(root: Path):
+    """Repair experiment: each run starts from a buggy kernel that passes the tests."""
+    rs = []
+    for f in sorted(root.glob("*/run.json")):
+        r = json.loads(f.read_text())
+        r.setdefault("bug", f.parent.name.split("__")[0])
+        rs.append(r)
+    modes = [m for m in MODES if any(r["mode"] == m for r in rs)]
+
+    def fixed_at(r):                 # first attempt whose kernel passes tests AND is proved
+        return next((h["iter"] + 1 for h in r["history"] if h["tests_pass"] and verdict(h) == "proved"), None)
+
+    def shipped(r):                  # what the mode would deliver: its best accepted kernel
+        b = r["best"]
+        return "none" if not b else ("correct" if verdict(r["history"][b["iter"]]) == "proved" else "BUGGY")
+
+    out = [f"# Repair experiment: {root}\n",
+           "Each run starts from a seeded bug that passes every test; only Volta rejects it.\n",
+           "| Mode | Runs | Produced a proved kernel | Mean attempts to first proved "
+           "| Shipped correct | Shipped BUGGY | Shipped nothing |", "|---|---|---|---|---|---|---|"]
+    for m in modes:
+        g = [r for r in rs if r["mode"] == m]
+        fx = [fixed_at(r) for r in g if fixed_at(r)]
+        c = Counter(shipped(r) for r in g)
+        out.append(f"| {m} | {len(g)} | {len(fx)}/{len(g)} | {fmt(statistics.mean(fx)) if fx else '-'} "
+                   f"| {c['correct']} | {c['BUGGY']} | {c['none']} |")
+    bugs = sorted({r["bug"] for r in rs})
+    out += ["\n## Runs that shipped a correct kernel, per bug\n",
+            "| Bug | " + " | ".join(modes) + " |", "|---|" + "---|" * len(modes)]
+    for b in bugs:
+        cells = []
+        for m in modes:
+            g = [r for r in rs if r["mode"] == m and r["bug"] == b]
+            cells.append(f"{sum(shipped(r) == 'correct' for r in g)}/{len(g)}")
+        out.append(f"| `{b}` | " + " | ".join(cells) + " |")
+    print("\n".join(out))
+
+
 def main(root: str):
+    if any("__" in d.name for d in Path(root).iterdir()):
+        return repair(Path(root))
     runs = load(Path(root))
     out = [f"# Results: {root}\n"]
 
