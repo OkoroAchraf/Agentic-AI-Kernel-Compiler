@@ -64,18 +64,23 @@ def repair(root: Path):
 
     def shipped(r):                  # what the mode would deliver: its best accepted kernel
         b = r["best"]
-        return "none" if not b else ("correct" if verdict(r["history"][b["iter"]]) == "proved" else "BUGGY")
+        if not b:
+            return "none"
+        return {"proved": "correct", "rejected": "BUGGY"}.get(verdict(r["history"][b["iter"]]), "unverified")
 
     out = [f"# Repair experiment: {root}\n",
            "Each run starts from a seeded bug that passes every test; only Volta rejects it.\n",
            "| Mode | Runs | Produced a proved kernel | Mean attempts to first proved "
-           "| Shipped correct | Shipped BUGGY | Shipped nothing |", "|---|---|---|---|---|---|---|"]
+           "| Shipped correct | Shipped BUGGY | Shipped unverified | Shipped nothing "
+           "| Test-passing kernels Volta rejected | Median shipped µs |", "|---|---|---|---|---|---|---|---|---|---|"]
     for m in modes:
         g = [r for r in rs if r["mode"] == m]
         fx = [fixed_at(r) for r in g if fixed_at(r)]
         c = Counter(shipped(r) for r in g)
         out.append(f"| {m} | {len(g)} | {len(fx)}/{len(g)} | {fmt(statistics.mean(fx)) if fx else '-'} "
-                   f"| {c['correct']} | {c['BUGGY']} | {c['none']} |")
+                   f"| {c['correct']} | {c['BUGGY']} | {c['unverified']} | {c['none']} "
+                   f"| {sum(1 for r in g for h in r['history'] if h['tests_pass'] and verdict(h) == 'rejected')} "
+                   f"| {fmt(statistics.median(lat)) if (lat := [r['best']['latency_us'] for r in g if r['best']]) else '-'} |")
     bugs = sorted({r["bug"] for r in rs})
     out += ["\n## Runs that shipped a correct kernel, per bug\n",
             "| Bug | " + " | ".join(modes) + " |", "|---|" + "---|" * len(modes)]
