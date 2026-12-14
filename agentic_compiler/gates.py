@@ -53,7 +53,7 @@ def run_worker(src: str, timeout: int = 300) -> dict:
     return res
 
 
-def evaluate(src: str) -> dict:
+def evaluate(src: str, volta_always: bool = False) -> dict:
     err = static_check(src)
     if err:
         return {"ok": False, "stage": "static", "error": {"type": "Contract", "message": err},
@@ -62,7 +62,9 @@ def evaluate(src: str) -> dict:
     res["tests_pass"] = res["ok"]
     # Volta always runs on passing candidates so every mode can be scored by it;
     # feedback() decides whether the agent gets to see the verdict.
-    res["volta"] = volta.check_all(res["compiled"]) if res["ok"] else None
+    # volta_always: also check kernels that compiled but failed the tests (suite only).
+    compiled_ok = res.get("compiled") and all("ptx" in c for c in res["compiled"])
+    res["volta"] = volta.check_all(res["compiled"]) if res["ok"] or (volta_always and compiled_ok) else None
     return res
 
 

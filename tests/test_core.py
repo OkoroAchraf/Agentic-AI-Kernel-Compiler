@@ -50,6 +50,12 @@ def test_alias_renamed_launcher():
     assert agent.add_alias(two) == (two, None)                              # ambiguous: leave it
 
 
+def test_suite_files_exist():
+    from agentic_compiler import suite
+    for name in suite.SUITE:
+        assert suite.path(name).exists(), name
+
+
 def test_predicated_ex2_is_not_silently_accepted():
     with pytest.raises(ptx.PtxError):
         ptx.adapt_for_volta(PTX.replace("\tex2", "\t@%p1 ex2"))
@@ -67,7 +73,7 @@ def test_classify(rc, out, want):
 
 
 def test_static():
-    for f in Path(__file__).parent.parent.glob("kernels/*.py"):
+    for f in Path(__file__).parent.parent.glob("kernels/**/*.py"):
         assert gates.static_check(f.read_text()) is None
     assert "not allowed" in gates.static_check("import os")
 
