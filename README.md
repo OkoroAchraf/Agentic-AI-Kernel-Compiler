@@ -84,8 +84,9 @@ Hand-written baseline: 66 µs. Volta on the 39 test-passing agent kernels:
 
 - **Seeded bugs:** `bug_epsilon` and `bug_clamp` pass the tests; Volta rejects both.
 - **Agent kernels:** the 5 rejections are data races on a read-back of the output.
-  The one inspected (`compiler_1/cand_03`) is a false alarm: the racing read
-  comes from a duplicate lane whose store is predicated off. Volta's race check
+  All 5 use the same pattern as the suite's `ok_readback`: store exp(x - max) to y,
+  load it back, store the normalized value. Inspected in detail (`compiler_1/cand_03`):
+  a false alarm, since the racing read comes from a duplicate lane whose store is predicated off. Volta's race check
   is stricter than needed here; it cost compiler mode its fastest kernel.
 - **Seeded-kernel suite (15 kernels):** of 10 bugs, tests catch 5 and only Volta
   catches 5. Run on every kernel (`--volta-all`), Volta rejects 8 of 10; it *proves*
@@ -121,8 +122,8 @@ Done
 - [x] Seeded-kernel suite, including `--volta-all`
 - [x] Repair experiment (`agent repair`)
 - [x] Shape experiments (`agentic_compiler.shapes`)
+- [x] All 5 rejected agent kernels inspected: same read-back pattern
 
 Left
-- [ ] Inspect the other 4 rejected kernels (expected: same false alarm)
 - [ ] Optional: more runs per mode, larger attempt budget
 - [ ] Final report
