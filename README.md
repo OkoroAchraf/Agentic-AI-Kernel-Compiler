@@ -31,6 +31,11 @@ Resumable; rerun the same command after a disconnect.
     python -m agentic_compiler.agent repair --out runs/repair
     python -m agentic_compiler.analyze runs/repair
 
+Shape experiment: each mode's fastest shipped kernel and the baseline vs
+`torch.softmax` on 15 shapes (table + bandwidth plot in `runs/shapes/`).
+
+    python -m agentic_compiler.shapes --runs runs/exp2 runs/repair
+
 ## Layout
 
 | Path | Contents |
@@ -98,6 +103,6 @@ Left
 - [x] Seeded-kernel suite: 10 bugs, tests catch 5, only Volta catches 5; 1 false alarm on 5 correct kernels
 - [ ] Repair experiment (`agent repair`), then `suite --volta-all`
 - [ ] Inspect the other 4 rejected kernels (expected: same false alarm)
-- [ ] Shape experiments: benchmark each mode's best kernel across sizes
+- [ ] Shape experiments: run `agentic_compiler.shapes` on Colab
 - [ ] Optional: more runs per mode, larger attempt budget
 - [ ] Final report
