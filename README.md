@@ -70,7 +70,7 @@ test-passing kernel in every mode so all modes can be scored by it.
 The patched Volta passes its own test suite (262 tests) and the paper's
 benchmarks, including all 12 racy kernels.
 
-## Results so far (T4, `gpt-oss:120b`, 6 attempts, 3 runs per mode)
+## Results (T4, `gpt-oss:120b`; 4-mode experiment: 6 attempts, 3 runs per mode)
 
 | Mode | Success | Best µs (median / best) | Best kernel Volta-proved |
 |---|---|---|---|
@@ -87,6 +87,26 @@ Hand-written baseline: 66 µs. Volta on the 39 test-passing agent kernels:
   The one inspected (`compiler_1/cand_03`) is a false alarm: the racing read
   comes from a duplicate lane whose store is predicated off. Volta's race check
   is stricter than needed here; it cost compiler mode its fastest kernel.
+- **Seeded-kernel suite (15 kernels):** of 10 bugs, tests catch 5 and only Volta
+  catches 5. Run on every kernel (`--volta-all`), Volta rejects 8 of 10; it *proves*
+  `bug_no_max` (overflow does not exist over the reals) and cannot handle
+  `bug_fp16_sum`. Tests and Volta are complementary. 1 false alarm on 5 correct
+  kernels (`ok_readback`).
+- **Repair experiment (start from a test-passing bug, 15 runs per mode):**
+
+  | Mode | Shipped correct | Shipped buggy/unverified | Attempts to first proved | Median shipped µs |
+  |---|---|---|---|---|
+  | compiler (Volta hidden) | 13/15 | 2 | 1.4 | 99.4 |
+  | full (Volta shown) | 15/15 | 0 | 1.5 | 76.2 |
+
+  Volta does not speed up repair (the agent rewrites rather than patches), but in
+  `full` mode it blocked 10 wrong test-passing kernels and nothing buggy shipped.
+- **Shape experiment (15 shapes vs `torch.softmax`):** the baseline matches or beats
+  PyTorch (1.02–1.32×) from N=512 up. Agent kernels written from scratch are tuned
+  to the benchmark shapes and fall to 0.45–0.8× on wide rows; `full`'s proved kernel
+  is slowest, because compiler mode's faster kernel was blocked by the read-back
+  false alarm. Starting from a good kernel (repair runs), `full` keeps baseline
+  speed. All Triton kernels pay ~30 µs launch overhead on small inputs.
 - **Limits:** proofs cover widths 16 and 37 only, floats modeled as reals,
   3 runs per mode.
 
@@ -98,11 +118,11 @@ Done
 - [x] Tests vs PyTorch, benchmarking, best-kernel tracking
 - [x] Volta gate working on Triton PTX (patch + adapters)
 - [x] 4-mode experiment run and analyzed
+- [x] Seeded-kernel suite, including `--volta-all`
+- [x] Repair experiment (`agent repair`)
+- [x] Shape experiments (`agentic_compiler.shapes`)
 
 Left
-- [x] Seeded-kernel suite: 10 bugs, tests catch 5, only Volta catches 5; 1 false alarm on 5 correct kernels
-- [ ] Repair experiment (`agent repair`), then `suite --volta-all`
 - [ ] Inspect the other 4 rejected kernels (expected: same false alarm)
-- [ ] Shape experiments: run `agentic_compiler.shapes` on Colab
 - [ ] Optional: more runs per mode, larger attempt budget
 - [ ] Final report
