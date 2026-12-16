@@ -111,6 +111,12 @@ Hand-written baseline: 66 µs. Volta on the 39 test-passing agent kernels:
 - **Limits:** proofs cover widths 16 and 37 only, floats modeled as reals,
   3 runs per mode.
 
+## AI assistance
+
+Parts of this codebase were developed with the assistance of Claude Code. All AI
+assisted code was thoroughly reviewed and tested alongside its development. All
+tests were run by us.
+
 ## Done / left
 
 Done
@@ -123,7 +129,7 @@ Done
 - [x] Repair experiment (`agent repair`)
 - [x] Shape experiments (`agentic_compiler.shapes`)
 - [x] All 5 rejected agent kernels inspected: same read-back pattern
+- [x] Final report 
 
 Left
 - [ ] Optional: more runs per mode, larger attempt budget
-- [ ] Final report
